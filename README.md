@@ -4,7 +4,7 @@ Fremdrift i modellen for Total Betong. Panelet leser prosjektets egne egenskapss
 
 ## Installasjon
 I prosjektet: **Innstillinger** → **Extensions** → **+ Add Custom**, og lim inn
-`https://totalbetong1234.github.io/tc-planlegging/manifest.json`
+`https://totalbetong1234.github.io/TB-Planlegging/manifest.json`
 
 Panelet virker i alle prosjekter. Egenskapssettene finnes automatisk ut fra objektene i modellen.
 

@@ -1,8 +1,8 @@
 {
   "title": "TB Planlegging",
   "description": "Fremdrift i modellen: filtrer, fargelegg og endre Konstruksjons del, Milepels dato, Planlagt støpt og Støpe dato",
-  "url": "https://totalbetong1234.github.io/tc-planlegging/index.html",
-  "icon": "https://totalbetong1234.github.io/tc-planlegging/icon.svg",
-  "infoUrl": "https://totalbetong1234.github.io/tc-planlegging/README.md",
+  "url": "https://totalbetong1234.github.io/TB-Planlegging/index.html",
+  "icon": "https://totalbetong1234.github.io/TB-Planlegging/icon.svg",
+  "infoUrl": "https://totalbetong1234.github.io/TB-Planlegging/README.md",
   "extensionType": ["3dviewer"]
 }
