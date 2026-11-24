@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TB Planlegging</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://components.connect.trimble.com/trimble-connect-workspace-api/index.js"></script>
+</head>
+<body>
+  <header>
+    <img src="icon.svg" alt="" class="logo">
+    <h1>TB Planlegging</h1>
+    <span class="version">v1.0.0</span>
+    <button id="infoBtn" class="info" title="Informasjon" aria-label="Informasjon">i</button>
+  </header>
+  <div id="infoBox" class="infobox" hidden>Leser og endrer prosjektets egne egenskaper (f.eks. «Fremdrift»). Endringer lagres i Trimble Connect og blir synlige for alle i prosjektet. Kontakt Krister om problemer.</div>
+
+  <!-- Filter -->
+  <section class="card">
+    <div class="row">
+      <div class="label">Filter</div>
+      <button class="small" id="clearFilter" disabled title="Fjern alle filtervalg">Tøm filter</button>
+    </div>
+    <div id="filters"><div class="hint">Ikke lest ennå</div></div>
+    <div class="result">
+      <div id="filterSum" class="stats">–</div>
+      <div class="leaf-actions">
+        <button id="fSelect" disabled title="Velg treffene i modellen (kan så endres under «Endre»)">Velg</button>
+        <button id="fIsolate" disabled title="Vis bare treffene">Isoler</button>
+        <button id="fCsv" disabled title="Lagre treffene som CSV">CSV</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Farge -->
+  <section class="card">
+    <div class="row">
+      <div class="label">Fargelegg modellen</div>
+      <button class="small" id="resetColors" disabled title="Fjern farger og vis alt">Nullstill</button>
+    </div>
+    <div class="leaf-actions">
+      <button id="colorStatus" disabled title="Støpt = grønn, planlagt = rød, gjenstår = blå">Etter status</button>
+      <button id="colorDel" disabled title="Hver Konstruksjons del får egen farge">Etter Konstruksjons del</button>
+    </div>
+    <div class="hint" style="margin:0">Gjelder filtertreffene. Status: Støpe dato passert = støpt · Støpe dato/Planlagt støpt fram i tid = planlagt · ellers gjenstår.</div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <!-- Endre -->
+  <section class="card">
+    <div class="label">Endre valgte objekter</div>
+    <div id="selSum" class="stats">Ingenting valgt</div>
+    <label class="field">Egenskap
+      <select id="editProp" disabled></select>
+    </label>
+    <div class="field" id="editValueWrap">Ny verdi
+      <div id="editValue"><input class="inp" disabled></div>
+    </div>
+    <label class="hint" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="editClear"> Tøm verdien (fjern den)</label>
+    <button id="editSave" class="primary" disabled style="margin-top:8px">Lagre på valgte</button>
+    <div id="editConfirm" class="confirm" hidden></div>
+    <div id="editInfo" class="hint"></div>
+  </section>
+
+  <!-- Ukeoversikt -->
+  <section class="card">
+    <div class="row">
+      <div class="label">Ukeoversikt</div>
+      <select id="weekProp" title="Hvilken dato ukene bygges på"></select>
+    </div>
+    <div class="hint" style="margin:2px 0 0 0">Volum per uke for filtertreffene. Klikk en uke for å velge objektene.</div>
+    <div id="weeks"><div class="hint">–</div></div>
+  </section>
+
+  <section class="card">
+    <div class="hint" id="dataInfo" style="margin:0 0 6px 0">Egenskaper: ikke hentet ennå</div>
+    <button id="refresh" disabled title="Hent nyeste verdier fra Trimble Connect (rask)">Oppdater verdier</button>
+    <button id="rescan" disabled style="margin-top:6px" title="Les modellen, GUID og egenskapssett på nytt (tar tid)">Les modellen på nytt</button>
+    <details>
+      <summary>Diagnose</summary>
+      <div class="hint">Finner panelet ikke egenskapssettet? Velg ett objekt som har verdier i Trimble og trykk «Søk fra valgt objekt».</div>
+      <div class="leaf-actions">
+        <button class="small" id="discoverSel" disabled>Søk fra valgt objekt</button>
+        <button class="small" id="diagBtn">Vis logg</button>
+      </div>
+      <pre id="diagOut" class="diag" hidden></pre>
+    </details>
+  </section>
+
+  <div id="status" class="status">Kobler til Trimble Connect …</div>
+
+  <script src="app.js"></script>
+</body>
+</html>

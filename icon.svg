@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- TB Planlegging: kalender -->
+  <rect width="64" height="64" rx="6" fill="#1c1c1c"/>
+  <!-- kalenderark -->
+  <rect x="10" y="14" width="44" height="40" rx="3" fill="#f2f2f2"/>
+  <!-- topplist -->
+  <rect x="10" y="14" width="44" height="11" rx="3" fill="#ee7f2d"/>
+  <rect x="10" y="21" width="44" height="4" fill="#ee7f2d"/>
+  <!-- ringer -->
+  <rect x="19" y="9" width="4" height="10" rx="2" fill="#9aa1a8"/>
+  <rect x="41" y="9" width="4" height="10" rx="2" fill="#9aa1a8"/>
+  <!-- dager -->
+  <g fill="#9aa1a8">
+    <rect x="15" y="29" width="6" height="5"/><rect x="24" y="29" width="6" height="5"/><rect x="33" y="29" width="6" height="5"/><rect x="42" y="29" width="6" height="5"/>
+    <rect x="15" y="37" width="6" height="5"/><rect x="24" y="37" width="6" height="5"/><rect x="42" y="37" width="6" height="5"/>
+    <rect x="15" y="45" width="6" height="5"/><rect x="24" y="45" width="6" height="5"/><rect x="33" y="45" width="6" height="5"/>
+  </g>
+  <!-- støpedag markert -->
+  <rect x="33" y="37" width="6" height="5" fill="#ee7f2d"/>
+</svg>
