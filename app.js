@@ -1,4 +1,4 @@
-// TB Planlegging v1.0.0 – Trimble Connect 3D-viewer extension (Total Betong)
+// TB Planlegging v1.3.0 – Trimble Connect 3D-viewer extension (Total Betong)
 // Leser og endrer prosjektets egne egenskapssett (f.eks. «Fremdrift»: Konstruksjons del, Milepels dato,
 // Planlagt støpt, Støpe dato) via Trimble Connect sin Property Set-tjeneste (pset-api).
 // Virker i alle prosjekter: egenskapssettene finnes automatisk ut fra objektene i modellen.
@@ -14,6 +14,8 @@ const P = {
   area: ["Area", "NetArea", "GrossArea", "NetSideArea", "Areal"],
   type: ["Type Name", "Type", "ObjectType"],
   name: ["Name", "Product Name"],
+  ref: ["RefCompClass"],                                   // bygningsdelkode (Jåtun: AHE, AVA, ADA …)
+  mat: ["Material", "Materiale", "Structural Material"],   // for å holde stål utenfor betongtallene i dashbordet
 };
 const SKIP_CLASS = /^Ifc(Project|Site|Building|BuildingStorey|Space|OpeningElement|Grid|Zone|Annotation)$/i;
 
@@ -21,9 +23,14 @@ const SKIP_CLASS = /^Ifc(Project|Site|Building|BuildingStorey|Space|OpeningEleme
 const ROLES = [
   ["del", /konstr|bygn+ingsdel|byggningsdel/i],
   ["milestone", /milep/i],
+  ["planStart", /planlagt\s*start/i],   // temp-TB Planlegging (lappeplan per etasje)
+  ["planEnd", /planlagt\s*slutt/i],
   ["planned", /planlagt/i],
   ["cast", /st(ø|o)pe\s*dato|st(ø|o)pedato/i],
+  ["pk", /\bpk\b|pk[\s_-]*(kode|koder)/i],
 ];
+// Sett opprettet av TB Oppsett (tomme sett finnes ikke ved å prøve objekter, så de legges til herfra)
+const EXTRA_DEFS_KEY = "tb:extraDefs";
 
 const COLORS = {
   stopt: { r: 46, g: 160, b: 67, a: 255 },
@@ -37,6 +44,7 @@ const EMPTY = "(tom)";
 const el = (id) => document.getElementById(id);
 const ui = {
   infoBtn: el("infoBtn"), infoBox: el("infoBox"),
+  pField: el("pField"), pFrom: el("pFrom"), pTo: el("pTo"), pSum: el("pSum"),
   filters: el("filters"), clearFilter: el("clearFilter"), filterSum: el("filterSum"),
   fSelect: el("fSelect"), fIsolate: el("fIsolate"), fCsv: el("fCsv"),
   colorStatus: el("colorStatus"), colorDel: el("colorDel"), resetColors: el("resetColors"), legend: el("legend"),
@@ -57,6 +65,8 @@ let fields = [];            // { fk, libId, defId, propKey, label, pset, kind, e
 let cfg = null;             // { host, vIdx, defs: [{libId, defId}] }
 let flt = {};               // fk -> { set:Set } | { from, to, mode }
 let onlyVol = true, search = "";
+let period = { fk: "", from: "", to: "" }; // Periode-rubrikken øverst
+const periodOn = () => !!(period.fk && (period.from || period.to));
 let currentSel = [];
 let scanning = false, saving = false;
 let log = [];
@@ -151,12 +161,13 @@ function cacheSet(k, v) {
 // ---------- 1) modellen ----------
 async function scanModel(full) {
   setStatus("Henter objekter fra modellene …");
+  try { Object.keys(localStorage).filter((k) => k.startsWith(`${CACHE_VER}:ifc:`)).forEach((k) => localStorage.removeItem(k)); } catch (_) { /* gammelt format */ }
   const modelObjects = await api.viewer.getObjects();
   allObjects = (modelObjects || []).map((mo) => ({ modelId: mo.modelId, ids: (mo.objects || []).map((o) => o.id) }));
   const found = [];
   for (const mo of modelObjects || []) {
     const ids = (mo.objects || []).map((o) => o.id);
-    const ck = `${CACHE_VER}:ifc:${mo.modelId}`;
+    const ck = `${CACHE_VER}:ifc2:${mo.modelId}`; // ifc2: med IFC-klasse, RefCompClass og materiale
     const cached = full ? null : cacheGet(ck);
     if (cached && cached.n === ids.length && Array.isArray(cached.raws)) {
       for (const r of cached.raws) found.push({ ...r, modelId: mo.modelId, vals: {} });
@@ -177,7 +188,10 @@ async function scanModel(full) {
         const name = String((op.product && op.product.name) || pick(flat, P.name) || "").trim();
         const type = String(pick(flat, P.type) ?? "").trim();
         if (!name && !type) continue;
-        raws.push({ id: op.id, name, type, vol: num(pick(flat, P.vol)) || 0, area: num(pick(flat, P.area)) || 0 });
+        raws.push({
+          id: op.id, name, type, vol: num(pick(flat, P.vol)) || 0, area: num(pick(flat, P.area)) || 0,
+          cls: String(op.class || ""), ref: String(pick(flat, P.ref) ?? "").trim(), mat: String(pick(flat, P.mat) ?? "").trim(),
+        });
       }
     }
     cacheSet(ck, { n: ids.length, savedAt: Date.now(), raws });
@@ -317,6 +331,26 @@ async function discover(preferred = []) {
   return true;
 }
 
+// Sett som TB Oppsett har opprettet i dette prosjektet (lagret i nettleseren på samme github.io-adresse)
+function extraDefs() {
+  const pid = projectInfo && projectInfo.id;
+  const list = cacheGet(EXTRA_DEFS_KEY);
+  return (Array.isArray(list) ? list : []).filter((d) => d && d.libId && d.defId && (!pid || !d.projectId || d.projectId === pid));
+}
+function mergeExtraDefs() {
+  const ex = extraDefs();
+  if (!ex.length) return;
+  if (!cfg) cfg = { host: ex[0].host || PSET_HOSTS[0], vIdx: 0, defs: [] };
+  if (!cfg.host) cfg.host = ex[0].host || PSET_HOSTS[0];
+  if (cfg.vIdx === null || cfg.vIdx === undefined) cfg.vIdx = 0;
+  for (const d of ex) {
+    if (cfg.defs.some((x) => x.libId === d.libId && x.defId === d.defId)) continue;
+    cfg.defs.push({ libId: d.libId, defId: d.defId });
+    clog(`La til sett fra TB Oppsett: «${d.name || d.defId}»`);
+  }
+  cacheSet(`${CACHE_VER}:psetcfg`, cfg);
+}
+
 // Les definisjonene og bygg feltlisten
 async function loadDefs() {
   fields = [];
@@ -344,7 +378,7 @@ async function loadDefs() {
     }
   }
   // Rekkefølge: kjente roller først (Konstr. del, Milepels, Planlagt, Støpe), så resten
-  const order = ["del", "milestone", "planned", "cast"];
+  const order = ["del", "milestone", "planStart", "planEnd", "planned", "cast", "pk"];
   fields.sort((a, b) => ((order.indexOf(a.role) + 1 || 99) - (order.indexOf(b.role) + 1 || 99)) || natural(a.label, b.label));
 }
 
@@ -372,14 +406,26 @@ async function loadValues() {
     }
   }
   // Datoformat per felt: samme form som verdiene som ligger der fra før
-  for (const f of fields.filter((x) => x.kind === "date")) {
-    const sample = items.map((o) => o.vals[f.fk]).find((v) => !isEmpty(v));
-    f.dateStyle = dateStyleOf(sample, f);
-    clog(`«${f.label}»: datoformat ${f.dateStyle}${sample !== undefined ? ` (eksempel ${String(sample)})` : ""}`);
-  }
+  setDateStyles(true);
   const savedAt = Date.now();
   cacheSet(`${CACHE_VER}:vals`, { savedAt, v: Object.fromEntries(items.filter((o) => Object.keys(o.vals).length).map((o) => [key(o), o.vals])) });
   ui.dataInfo.textContent = `Egenskaper hentet ${fmtTime(savedAt)} · ${items.filter((o) => Object.keys(o.vals).length).length} objekter har verdier`;
+}
+// Datoformat per felt. Et tomt felt (f.eks. nytt temp-sett) låner formatet fra et datofelt med samme skjema som har verdier.
+function setDateStyles(logIt = false) {
+  const ds = fields.filter((x) => x.kind === "date");
+  const fromSample = new Map();
+  for (const f of ds) {
+    const sample = items.map((o) => o.vals[f.fk]).find((v) => !isEmpty(v));
+    f.dateStyle = dateStyleOf(sample, f);
+    if (sample !== undefined) fromSample.set(f, true);
+    if (logIt) clog(`«${f.label}»: datoformat ${f.dateStyle}${sample !== undefined ? ` (eksempel ${String(sample)})` : ""}`);
+  }
+  for (const f of ds) {
+    if (fromSample.has(f)) continue;
+    const twin = ds.find((x) => fromSample.has(x) && x.schemaType === f.schemaType && x.format === f.format);
+    if (twin) { f.dateStyle = twin.dateStyle; if (logIt) clog(`«${f.label}»: tomt felt, bruker formatet til «${twin.label}» (${f.dateStyle})`); }
+  }
 }
 function dateStyleOf(sample, f) {
   if (sample !== undefined && sample !== null) {
@@ -420,6 +466,13 @@ function filtered() {
   return items.filter((o) => {
     if (onlyVol && !(o.vol > 0) && !Object.keys(o.vals).length) return false;
     if (s && !norm(o.name + " " + o.type).includes(s)) return false;
+    if (periodOn()) {
+      const d = parseDate(o.vals[period.fk]);
+      if (!d) return false;
+      const k = dayKey(d);
+      if (period.from && k < period.from) return false;
+      if (period.to && k > period.to) return false;
+    }
     for (const f of fields) {
       const st = flt[f.fk]; if (!st) continue;
       const raw = o.vals[f.fk];
@@ -470,6 +523,9 @@ function renderFilters() {
   }
   const pal = delPalette();
   const base = items.filter((o) => !onlyVol || o.vol > 0 || Object.keys(o.vals).length);
+  // Datofilter ligger sammenfoldet under «Flere filter» – Periode-rubrikken øverst er hovedvalget
+  const more = document.createElement("details");
+  more.innerHTML = `<summary>Flere filter (hver dato for seg)</summary>`;
   for (const f of fields) {
     const row = document.createElement("div");
     row.className = "frow";
@@ -496,8 +552,54 @@ function renderFilters() {
       }
       if (vals.length > 60) chips.insertAdjacentHTML("beforeend", `<span class="hint">+${vals.length - 60} til</span>`);
     }
-    ui.filters.appendChild(row);
+    if (f.kind === "date") more.appendChild(row); else ui.filters.appendChild(row);
   }
+  if (more.children.length > 1) {
+    if (fields.some((f) => f.kind === "date" && flt[f.fk] && (flt[f.fk].from || flt[f.fk].to || flt[f.fk].mode !== "all"))) more.open = true;
+    ui.filters.appendChild(more);
+  }
+}
+
+// ---------- periode ----------
+function renderPeriodField() {
+  const ds = fields.filter((f) => f.kind === "date");
+  ui.pField.innerHTML = ds.map((f) => `<option value="${esc(f.fk)}">${esc(f.label)}</option>`).join("");
+  ui.pField.disabled = !ds.length;
+  const def = ds.find((f) => f.fk === period.fk) || roleField("cast") || ds[0];
+  if (def) { ui.pField.value = def.fk; period.fk = def.fk; }
+}
+let periodTimer = null;
+function periodChanged() {
+  period = { fk: ui.pField.value, from: ui.pFrom.value, to: ui.pTo.value };
+  if (period.from && period.to && period.from > period.to) [period.from, period.to] = [period.to, period.from];
+  update();
+  clearTimeout(periodTimer);
+  periodTimer = setTimeout(applyPeriod, 400); // vent til du er ferdig med å skrive datoen
+}
+async function applyPeriod() {
+  const f = fields.find((x) => x.fk === period.fk);
+  if (!periodOn()) {
+    ui.pSum.textContent = "Velg Fra og/eller Til. Modellen viser da bare objektene i perioden.";
+    if (api) await safe(() => api.viewer.setObjectState(undefined, { visible: "reset" }), "Kunne ikke vise alt");
+    return;
+  }
+  const objs = filtered();
+  const s = stats(objs);
+  const txt = `${period.from ? fmtDate(parseDate(period.from)) : "…"} – ${period.to ? fmtDate(parseDate(period.to)) : "…"}`;
+  ui.pSum.innerHTML = `<b>${s.n} objekter · ${nf1.format(s.vol)} m³</b><br>${esc(f ? f.label : "")} ${txt}` +
+    (objs.length ? "" : `<br>Ingen objekter har ${esc(f ? f.label : "dato")} i perioden – modellen vises uendret.`);
+  if (!api) return;
+  if (objs.length) await isolate(objs);
+  else await safe(() => api.viewer.setObjectState(undefined, { visible: "reset" }), "Kunne ikke vise alt");
+}
+function quickPeriod(kind) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  if (kind === "clear") { ui.pFrom.value = ""; ui.pTo.value = ""; }
+  else if (kind === "this") { const m = mondayOf(today); ui.pFrom.value = dayKey(m); ui.pTo.value = dayKey(add(m, 6)); }
+  else if (kind === "next") { const m = add(mondayOf(today), 7); ui.pFrom.value = dayKey(m); ui.pTo.value = dayKey(add(m, 6)); }
+  else if (kind === "4w") { ui.pFrom.value = dayKey(today); ui.pTo.value = dayKey(add(today, 28)); }
+  periodChanged();
 }
 function clearFilter() { flt = {}; search = ""; renderFilters(); update(); }
 
@@ -543,7 +645,7 @@ function renderWeeks(objs) {
     tr.addEventListener("click", () => select(os));
     tbl.appendChild(tr);
   };
-  for (const [k, r] of rows) addRow(`${r.w} · ${r.y}`, `${pad(r.mon.getDate())}.${pad(r.mon.getMonth() + 1)}`, r.objs, k === nowK ? "now" : "", 1);
+  for (const [k, r] of rows) addRow(`Uke ${r.w} (${r.y})`, `${pad(r.mon.getDate())}.${pad(r.mon.getMonth() + 1)}`, r.objs, k === nowK ? "now" : "", 1);
   if (none.length) addRow("Uten dato", "", none, "", 0);
   ui.weeks.innerHTML = "";
   ui.weeks.appendChild(tbl);
@@ -731,12 +833,34 @@ async function doSave(inp, objs) {
     // Oppdater hurtigminne og visning
     cacheSet(`${CACHE_VER}:vals`, { savedAt: Date.now(), v: Object.fromEntries(items.filter((o) => Object.keys(o.vals).length).map((o) => [key(o), o.vals])) });
     renderFilters(); update(); updateSelection();
+    saveSnapshot();
   } catch (err) {
     console.error(err);
     setStatus("Kunne ikke lagre: " + (err?.message || err), true);
   } finally {
     saving = false; updateEditUi();
   }
+}
+
+// ---------- øyeblikksbilde for TB Dashbord ----------
+// Dashbordet (egen fane i prosjektmenyen) ligger på samme github.io-adresse og leser dette fra nettleseren.
+let projectInfo = null;
+function saveSnapshot() {
+  try {
+    const pid = (projectInfo && projectInfo.id) || "";
+    const snap = {
+      v: 2, savedAt: Date.now(),
+      projectId: pid, projectName: (projectInfo && projectInfo.name) || "",
+      fields: fields.map((f) => ({ fk: f.fk, label: f.label, kind: f.kind, role: f.role })),
+      // c = IFC-klasse, r = RefCompClass, t = type, m = materiale (for konstruksjonstype og for å holde stål utenfor)
+      rows: items.filter((o) => o.vol > 0 || Object.keys(o.vals).length).map((o) => ({
+        vol: Math.round(o.vol * 1000) / 1000, v: o.vals, c: o.cls || "", r: o.ref || "", t: o.type || "", m: o.mat || "",
+      })),
+    };
+    // Per prosjekt, så Jåtun og Trivium ikke overskriver hverandre (TB Dashbord v0.2+ leser dette).
+    if (pid) { cacheSet(`${CACHE_VER}:snapshot:${pid}`, snap); try { localStorage.removeItem(`${CACHE_VER}:snapshot`); } catch (_) { /* ignorer */ } }
+    else cacheSet(`${CACHE_VER}:snapshot`, snap);
+  } catch (e) { console.warn("Kunne ikke lagre øyeblikksbilde", e); }
 }
 
 // ---------- oppstart / lesing ----------
@@ -747,7 +871,7 @@ function renderWeekProp() {
   if (def) ui.weekProp.value = def.fk;
 }
 function renderAll() {
-  renderFilters(); renderEditProp(); renderWeekProp(); update();
+  renderPeriodField(); renderFilters(); renderEditProp(); renderWeekProp(); update();
   ui.clearFilter.disabled = false; ui.resetColors.disabled = false;
 }
 
@@ -763,17 +887,19 @@ async function load(mode = "cache") {
     cfg = mode === "full" ? null : cacheGet(`${CACHE_VER}:psetcfg`);
     await getToken();
     if (!cfg || !cfg.defs || !cfg.defs.length) {
-      if (!(await discover())) { fields = []; renderAll(); setStatus("Fant ingen egne egenskapssett på objektene. Velg et objekt med verdier og trykk «Søk fra valgt objekt» under Diagnose.", true); return; }
+      if (!(await discover()) && !extraDefs().length) { fields = []; renderAll(); setStatus("Fant ingen egne egenskapssett på objektene. Velg et objekt med verdier og trykk «Søk fra valgt objekt» under Diagnose.", true); return; }
     }
+    mergeExtraDefs();
     await loadDefs();
     // Hurtigminne for verdier ved vanlig åpning, ellers hent fra Trimble
     const cv = mode === "cache" ? cacheGet(`${CACHE_VER}:vals`) : null;
     if (cv && cv.v) {
       for (const o of items) o.vals = cv.v[key(o)] || {};
-      for (const f of fields.filter((x) => x.kind === "date")) f.dateStyle = dateStyleOf(items.map((o) => o.vals[f.fk]).find((v) => !isEmpty(v)), f);
+      setDateStyles();
       ui.dataInfo.textContent = `Egenskaper fra hurtigminne (${fmtTime(cv.savedAt)}). Trykk «Oppdater verdier» for nyeste.`;
     } else await loadValues();
     renderAll();
+    saveSnapshot();
     setStatus(`Klar på ${((Date.now() - t0) / 1000).toFixed(1)} s. ${items.length} objekter, ${fields.length} egenskaper i ${new Set(fields.map((f) => f.pset)).size} sett.`);
   } catch (err) {
     console.error(err);
@@ -816,6 +942,7 @@ async function init() {
   if (typeof TrimbleConnectWorkspace === "undefined") { setStatus("Fant ikke Trimble Connect Workspace API. Åpne panelet inne i Trimble Connect.", true); return; }
   try { api = await TrimbleConnectWorkspace.connect(window.parent, onEvent, 30000); }
   catch (err) { setStatus("Fikk ikke kontakt med Trimble Connect. Åpne extensionen fra 3D-visningen.", true); return; }
+  try { projectInfo = await api.project.getProject(); } catch (_) { /* valgfritt */ }
   ui.refresh.addEventListener("click", () => load("refresh"));
   ui.rescan.addEventListener("click", () => load("full"));
   ui.discoverSel.addEventListener("click", discoverFromSelection);
@@ -830,6 +957,8 @@ async function init() {
   ui.editClear.addEventListener("change", () => { ui.editConfirm.hidden = true; updateEditUi(); });
   ui.editSave.addEventListener("click", askSave);
   ui.weekProp.addEventListener("change", update);
+  [ui.pField, ui.pFrom, ui.pTo].forEach((x) => x.addEventListener("change", periodChanged));
+  document.querySelectorAll("[data-p]").forEach((b) => b.addEventListener("click", () => quickPeriod(b.dataset.p)));
   await load("cache");
 }
 

@@ -11,10 +11,28 @@
   <header>
     <img src="icon.svg" alt="" class="logo">
     <h1>TB Planlegging</h1>
-    <span class="version">v1.0.0</span>
+    <span class="version">v1.3.0</span>
     <button id="infoBtn" class="info" title="Informasjon" aria-label="Informasjon">i</button>
   </header>
   <div id="infoBox" class="infobox" hidden>Leser og endrer prosjektets egne egenskaper (f.eks. «Fremdrift»). Endringer lagres i Trimble Connect og blir synlige for alle i prosjektet. Kontakt Krister om problemer.</div>
+
+  <!-- Periode -->
+  <section class="card">
+    <div class="label">Periode</div>
+    <label class="field">Dato
+      <select id="pField" disabled></select>
+    </label>
+    <div class="dates" style="margin-top:6px">
+      <input type="date" class="inp" id="pFrom" title="Fra"> – <input type="date" class="inp" id="pTo" title="Til">
+    </div>
+    <div class="leaf-actions">
+      <button class="small" data-p="this" title="Mandag–søndag denne uken">Denne uken</button>
+      <button class="small" data-p="next" title="Mandag–søndag neste uke">Neste uke</button>
+      <button class="small" data-p="4w" title="I dag og 4 uker fram">Neste 4 uker</button>
+      <button class="small" data-p="clear" title="Fjern perioden og vis alt">Vis alt</button>
+    </div>
+    <div id="pSum" class="stats">Velg Fra og/eller Til. Modellen viser da bare objektene i perioden.</div>
+  </section>
 
   <!-- Filter -->
   <section class="card">
