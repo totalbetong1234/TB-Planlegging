@@ -43,6 +43,6 @@ All behandling skjer i nettleseren med din Trimble-innlogging, via Trimble Conne
 
 ## Versjoner
 - v1.2.0 – lagrer et øyeblikksbilde (fremdrift + m³) i nettleseren etter hver lesing/lagring, som TB Dashbord (egen fane i prosjektmenyen) viser.
-- v1.3.0 – tar med sett opprettet av TB Oppsett (f.eks. tomme «temp-TB Planlegging» med Planlagt start/slutt). Tomme datofelt bruker samme datoformat som Støpe dato. Øyeblikksbildet lagres per prosjekt og har med IFC-klasse, RefCompClass, type og materiale, så dashbordet kan vise m³ per konstruksjonstype og PK-kode. Modellen leses på nytt én gang etter oppdateringen.
+- v1.3.0 – tar med sett opprettet av TB Oppsett (f.eks. tomme «temp-TB Planlegging» med Planlagt start/slutt). Tomme datofelt bruker samme datoformat som Støpe dato. Øyeblikksbildet lagres per prosjekt og har med IFC-klasse, RefCompClass, type og materiale, så dashbordet kan vise m³ per konstruksjonstype og PK-kode. Modellen leses på nytt én gang etter oppdateringen. Feltet «Avregning» og «Produksjonskode» gjenkjennes for dashbordet, og visningsnavn hentes fra Trimbles språkfelt (i18n).
 - v1.1.0 – ny Periode-rubrikk øverst (fra–til, valgfri dato, viser bare perioden i modellen). Datofilter per felt er flyttet under «Flere filter». Ukeoversikten viser «Uke 1 (2027)».
 - v1.0.0 – første versjon: filter, fargelegging, endring av valgte objekter og ukeoversikt.

@@ -27,7 +27,8 @@ const ROLES = [
   ["planEnd", /planlagt\s*slutt/i],
   ["planned", /planlagt/i],
   ["cast", /st(ø|o)pe\s*dato|st(ø|o)pedato/i],
-  ["pk", /\bpk\b|pk[\s_-]*(kode|koder)/i],
+  ["pk", /\bpk\b|pk[\s_-]*(kode|koder)|produksjons\s*kode/i],
+  ["billing", /avregning/i],            // Jåtun «Fremdrift»: nedtrekk med måned («Feb 26», «27 Januar» …)
 ];
 // Sett opprettet av TB Oppsett (tomme sett finnes ikke ved å prøve objekter, så de legges til herfra)
 const EXTRA_DEFS_KEY = "tb:extraDefs";
@@ -363,8 +364,10 @@ async function loadDefs() {
     clog(`Sett «${def.name ?? defId}»: ${Object.keys(props).join(", ")}`);
     for (const [k, s] of Object.entries(props)) {
       let label = s.title || s.description || k;
-      const m = new RegExp(`"[^"]*${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^"]*"\\s*:\\s*"([^"]+)"`).exec(i18nText);
-      if (m) label = m[1];
+      // Visningsnavn: i18n[språk].props[nøkkel] (ikke «__prop-order__» o.l.), ellers søk i teksten
+      const loc = Object.entries(def.i18n || {}).find(([l, v]) => !l.startsWith("__") && v && v.props && v.props[k]);
+      const m = loc ? null : new RegExp(`"[^"]*${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^"]*"\\s*:\\s*"([^"]+)"`).exec(i18nText);
+      if (loc) label = loc[1].props[k]; else if (m && !/^\d+$/.test(m[1])) label = m[1];
       const t = String(s.type || "").toLowerCase(), fmt = String(s.format || "").toLowerCase();
       const kind = /date/.test(fmt) || /dato|date/i.test(label) ? "date"
         : Array.isArray(s.enum) ? "enum"
@@ -378,7 +381,7 @@ async function loadDefs() {
     }
   }
   // Rekkefølge: kjente roller først (Konstr. del, Milepels, Planlagt, Støpe), så resten
-  const order = ["del", "milestone", "planStart", "planEnd", "planned", "cast", "pk"];
+  const order = ["del", "milestone", "planStart", "planEnd", "planned", "cast", "billing", "pk"];
   fields.sort((a, b) => ((order.indexOf(a.role) + 1 || 99) - (order.indexOf(b.role) + 1 || 99)) || natural(a.label, b.label));
 }
 
@@ -845,22 +848,46 @@ async function doSave(inp, objs) {
 // ---------- øyeblikksbilde for TB Dashbord ----------
 // Dashbordet (egen fane i prosjektmenyen) ligger på samme github.io-adresse og leser dette fra nettleseren.
 let projectInfo = null;
+// v3 = kompakt: feltene får korte nøkler ("0", "1" …) i stedet for lange «lib|def|prop_…», og bare elementer med volum tas med.
 function saveSnapshot() {
+  let msg;
   try {
     const pid = (projectInfo && projectInfo.id) || "";
+    const idx = new Map(fields.map((f, i) => [f.fk, String(i)]));
     const snap = {
-      v: 2, savedAt: Date.now(),
+      v: 3, savedAt: Date.now(),
       projectId: pid, projectName: (projectInfo && projectInfo.name) || "",
-      fields: fields.map((f) => ({ fk: f.fk, label: f.label, kind: f.kind, role: f.role })),
+      fields: fields.map((f, i) => ({ fk: String(i), label: f.label, kind: f.kind, role: f.role })),
       // c = IFC-klasse, r = RefCompClass, t = type, m = materiale (for konstruksjonstype og for å holde stål utenfor)
-      rows: items.filter((o) => o.vol > 0 || Object.keys(o.vals).length).map((o) => ({
-        vol: Math.round(o.vol * 1000) / 1000, v: o.vals, c: o.cls || "", r: o.ref || "", t: o.type || "", m: o.mat || "",
-      })),
+      rows: items.filter((o) => o.vol > 0).map((o) => {
+        const r = { vol: Math.round(o.vol * 1000) / 1000 };
+        const v = {};
+        for (const [fk, val] of Object.entries(o.vals || {})) if (idx.has(fk) && !isEmpty(val)) v[idx.get(fk)] = typeof val === "bigint" ? Number(val) : val;
+        if (Object.keys(v).length) r.v = v;
+        if (o.cls) r.c = o.cls;
+        if (o.ref) r.r = o.ref;
+        if (o.type) r.t = String(o.type).slice(0, 60);
+        if (o.mat) r.m = String(o.mat).slice(0, 40);
+        return r;
+      }),
     };
-    // Per prosjekt, så Jåtun og Trivium ikke overskriver hverandre (TB Dashbord v0.2+ leser dette).
-    if (pid) { cacheSet(`${CACHE_VER}:snapshot:${pid}`, snap); try { localStorage.removeItem(`${CACHE_VER}:snapshot`); } catch (_) { /* ignorer */ } }
-    else cacheSet(`${CACHE_VER}:snapshot`, snap);
-  } catch (e) { console.warn("Kunne ikke lagre øyeblikksbilde", e); }
+    const key = pid ? `${CACHE_VER}:snapshot:${pid}` : `${CACHE_VER}:snapshot`;
+    const txt = JSON.stringify(snap);
+    const put = () => { localStorage.setItem(key, txt); return true; };
+    let ok = false;
+    try { ok = put(); } catch (_) {
+      // Fullt: fjern andre prosjekters øyeblikksbilder og verdi-hurtigminnet (lages på nytt), prøv igjen
+      try {
+        Object.keys(localStorage).filter((k) => (k.startsWith(`${CACHE_VER}:snapshot`) && k !== key) || k === `${CACHE_VER}:vals`).forEach((k) => localStorage.removeItem(k));
+        ok = put();
+      } catch (e2) { ok = false; }
+    }
+    if (pid) try { localStorage.removeItem(`${CACHE_VER}:snapshot`); } catch (_) { /* ignorer */ }
+    const kb = Math.round(txt.length / 1024);
+    msg = ok ? `Dashbord-tall lagret (${snap.rows.length} elementer, ${kb} kB${pid ? "" : ", uten prosjekt-id"})` : `Dashbord-tall kunne IKKE lagres – nettleserlageret er fullt (${kb} kB). Se Diagnose.`;
+    clog(msg + (pid ? ` · prosjekt ${pid}` : ""));
+  } catch (e) { msg = "Dashbord-tall kunne ikke lagres: " + (e.message || e); console.warn(msg, e); }
+  ui.dataInfo.textContent = ui.dataInfo.textContent.replace(/\s·\sDashbord-tall.*$/, "") + " · " + msg;
 }
 
 // ---------- oppstart / lesing ----------
